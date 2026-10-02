@@ -30,7 +30,14 @@ product research, market research, user research, and industrial process optimiz
   <link rel="stylesheet" href="{{ href }}" type="text/css" />
   {% endfor %}{% endif %}
 
-  <!-- TODO: add an analytics snippet here once you've picked a provider (no server-side settings anymore) -->
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-MD95KNQ6WH"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-MD95KNQ6WH');
+  </script>
 
   <script src="/assets/js/jquery-3.6.0.min.js"></script>
   <script src="/assets/js/bootstrap.min.js"></script>
