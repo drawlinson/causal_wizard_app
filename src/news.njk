@@ -17,7 +17,15 @@ title: News and feature roadmap
   <div class="row">
     <div class="col-md-6 offset-md-3">
       <h5 id="new-features">News to date</h5>
-      <ul>
+      <ul class="cw-news-list">
+        <li><b>2026/Dec:</b> <b>Causal Diagram editor - now without data.</b> By popular request, we have now restored the ability to create a causal diagram directly in your browser without having a matching
+        Excel or CSV data file. In this new mode, you can just draw the variables you want and Causal Wizard will analyse your DAG and
+        tell you if and how a causal effect can be estimated in this system. This change was made in response to user requests, so please keep contacting us if there's something you'd like to see.
+          This includes educational articles - if you want us to write about something, let us know.
+          <div class="w100" style="text-align:center;">
+            <img src="/assets/images/types_of_causal_diagram.png" alt="Illustration of all the different types of causal diagram and variable types produced by identification." style="width:100%;" />
+          </div>
+        </li>
         <li><b>2026/Sep:</b> <b>Causal Wizard has been rebuilt as a fully static, open-source site.</b> Everything -
           uploading data, drawing your causal diagram, and checking your study - now runs entirely as JavaScript in
           your own browser. Nothing is ever uploaded to a server, because there is no longer a server: there's
@@ -163,7 +171,9 @@ title: News and feature roadmap
             the test.</s></li>
         <li><s>Add support for additional estimation methods from <a href="https://github.com/py-why/EconML"
             target="_blank" title="EconML library on Github">EconML</a>.</s></li>
-            <li><b>Augmented dataset download</b>: This is our top priority. We will enable you do download the fully preprocessed version of your data we use in the models, including individual model predictions, counterfactual predictions, and categorically encoded variables. This feature will provide greater transparency and utility, enabling you to analyse your data and results offline.</li>
+            <li><s><b>Augmented dataset download</b>: This is our top priority. We will enable you do download the fully preprocessed version of your data we use in the models, 
+            including individual model predictions, counterfactual predictions, and categorically encoded variables. 
+            This feature will provide greater transparency and utility, enabling you to analyse your data and results offline.</s> Now achieved via open-source notebooks.</li>
             <li><b>Enhanced Wizard features</b>: More sophisticated and comprehensive recommendation system.</li>
         <li><b>How-to articles</b>: Examples of Causal Inference applied to various industry problems.</li>
       </ul>

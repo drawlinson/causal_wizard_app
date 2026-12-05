@@ -16,8 +16,27 @@
 
 import { parseNumeric } from "./datasets/types.js";
 
-export function defaultSpecFor(columnType, topCategories) {
+/** Default Control/Treated split point for a numeric column: the median,
+ * so Control is "< median" and Treated is ">= median". If that would leave
+ * Control empty (the median is also the minimum - e.g. a 0/1 column where
+ * most rows are 0), split halfway between the minimum and the next distinct
+ * value instead, so a 0/1 column splits at 0.5. Returns null if the column
+ * has fewer than two distinct numeric values (nothing to split). */
+export function defaultNumericSplit(values) {
+  const xs = values.map(parseNumeric).filter((v) => v !== null).sort((a, b) => a - b);
+  if (xs.length === 0 || xs[0] === xs[xs.length - 1]) return null;
+  const mid = Math.floor(xs.length / 2);
+  const median = xs.length % 2 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2;
+  if (median > xs[0]) return median;
+  const nextDistinct = xs.find((v) => v > xs[0]);
+  return (xs[0] + nextDistinct) / 2;
+}
+
+/** opts.numericValues: when given (study page), a numeric spec defaults to a
+ * median split (see defaultNumericSplit) instead of empty groups. */
+export function defaultSpecFor(columnType, topCategories, { numericValues = null } = {}) {
   if (columnType === "numeric" || columnType === "datetime") {
+    const split = numericValues ? defaultNumericSplit(numericValues) : null;
     return {
       kind: "numeric",
       // "grouped" (thresholded into Control/Treated, as below) or
@@ -25,8 +44,8 @@ export function defaultSpecFor(columnType, topCategories) {
       // renderTreatmentWidget). Only meaningful for numeric columns - a
       // categorical treatment has no continuous reading.
       design: "grouped",
-      control: { min: null, minOp: ">=", max: null, maxOp: "<" },
-      treated: { min: null, minOp: ">=", max: null, maxOp: "<" },
+      control: { min: null, minOp: ">=", max: split, maxOp: "<" },
+      treated: { min: split, minOp: ">=", max: null, maxOp: "<" },
     };
   }
 
@@ -184,7 +203,10 @@ function numericDesignRadioHtml(design) {
  * distinction, so the dataset page's Treatment/balance tab (which always
  * needs a Control/Treated split to compute anything) omits it and always
  * gets the grouped editor, regardless of `spec.design`. */
-function renderNumericEditor(container, spec, allowContinuous, onChange) {
+/** smartDefaults: when the Control upper bound is edited and the Treated
+ * group has no bounds yet, fill in Treated's lower bound with the same
+ * value (and the complementary operator, so the ranges never overlap). */
+function renderNumericEditor(container, spec, allowContinuous, onChange, smartDefaults = false) {
   const continuous = allowContinuous && spec.design === "continuous";
   container.innerHTML = `
     ${allowContinuous ? numericDesignRadioHtml(spec.design) : ""}
@@ -210,7 +232,7 @@ function renderNumericEditor(container, spec, allowContinuous, onChange) {
     container.querySelectorAll('input[name="tw-design"]').forEach((el) => {
       el.addEventListener("change", (e) => {
         spec.design = e.target.value;
-        renderNumericEditor(container, spec, allowContinuous, onChange);
+        renderNumericEditor(container, spec, allowContinuous, onChange, smartDefaults);
         onChange(spec);
       });
     });
@@ -243,6 +265,18 @@ function renderNumericEditor(container, spec, allowContinuous, onChange) {
     el.addEventListener("change", () => {
       spec.control = readGroup("control");
       spec.treated = readGroup("treated");
+      if (
+        smartDefaults &&
+        el.dataset.role === "control-max" &&
+        spec.control.max !== null &&
+        spec.treated.min === null &&
+        spec.treated.max === null
+      ) {
+        spec.treated.min = spec.control.max;
+        spec.treated.minOp = spec.control.maxOp === "<" ? ">=" : ">";
+        container.querySelector('[data-role="treated-min"]').value = spec.treated.min;
+        container.querySelector('[data-role="treated-minOp"]').value = spec.treated.minOp;
+      }
       onChange(spec);
     });
   });
@@ -354,11 +388,14 @@ function renderSummary(container, values, spec) {
  * @param {HTMLElement} container
  * @param {object} opts { columnType, values (full column), sampleValues (for the numeric preview plot), topCategories, initialSpec, onChange(spec), allowContinuous }
  * @param {boolean} [opts.allowContinuous] offer the grouped/continuous choice for numeric columns - see renderNumericEditor()
+ * @param {boolean} [opts.smartNumericDefaults] numeric columns default to a median split, and editing
+ *   Control's upper bound pre-fills an empty Treated group's lower bound - see defaultNumericSplit()
  * @returns {{getSpec: () => object}}
  */
 export function renderTreatmentWidget(container, opts) {
-  const { columnType, values, sampleValues, topCategories, allowContinuous = false } = opts;
-  const spec = opts.initialSpec || defaultSpecFor(columnType, topCategories);
+  const { columnType, values, sampleValues, topCategories, allowContinuous = false, smartNumericDefaults = false } = opts;
+  const spec =
+    opts.initialSpec || defaultSpecFor(columnType, topCategories, { numericValues: smartNumericDefaults ? values : null });
 
   const notify = (updatedSpec) => {
     renderSummary(container, values, updatedSpec);
@@ -366,10 +403,16 @@ export function renderTreatmentWidget(container, opts) {
   };
 
   if (spec.kind === "numeric") {
-    renderNumericEditor(container, spec, allowContinuous, (updatedSpec) => {
-      notify(updatedSpec);
-      drawNumericPreview();
-    });
+    renderNumericEditor(
+      container,
+      spec,
+      allowContinuous,
+      (updatedSpec) => {
+        notify(updatedSpec);
+        drawNumericPreview();
+      },
+      smartNumericDefaults
+    );
     var drawNumericPreview = () => {
       if (allowContinuous && spec.design === "continuous") return; // nothing to plot - no #tw-numeric-plot element either
       const classify = classifierFromSpec(spec);

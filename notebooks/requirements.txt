@@ -1,5 +1,7 @@
 # Pinned dependencies for the Causal Wizard results notebooks.
 # Install with: pip install -r requirements.txt (or, faster: uv pip install -r requirements.txt)
+# With pip, add --ignore-requires-python: dowhy 0.12 declares Python <3.13 but
+# works on 3.13 (the test suite passes there). uv ignores that kind of upper bound.
 # pandas must stay <3.0: DoWhy 0.12's own RegressionEstimator (used internally
 # by the frontdoor two-stage estimator) does positional int indexing on a
 # name-indexed Series, which pandas 3.0 removed.

@@ -5,7 +5,7 @@
 //
 // Record shape:
 // {
-//   id, name, datasetId,
+//   id, name, datasetId,                 // null for a diagram-only study (no data; see study-view.js state.noData)
 //   graph: { nodes: [...], edges: [...], variableTypes: {} },  // Cytoscape-shaped
 //   question: {
 //     method: "cd+po" | "pd+fe",

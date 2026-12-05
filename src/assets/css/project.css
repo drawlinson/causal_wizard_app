@@ -501,3 +501,33 @@ Without content, the div won't have any height and with * /
   color: #0000ff;
   background-color: #ffff00;
 }
+
+/* News page: separate each news item (several have pictures) so it's
+   clear which picture belongs to which item. */
+.cw-news-list > li {
+  padding-bottom: 1.25em;
+  margin-bottom: 1.25em;
+  border-bottom: 1px solid #e5e5e5;
+}
+
+.cw-news-list > li:last-child {
+  border-bottom: none;
+}
+
+/* Help articles: example causal diagram screenshot with a caption. */
+.cw-diagram-figure {
+  text-align: center;
+  margin: 1.5em auto;
+}
+
+.cw-diagram-figure img {
+  width: 100%;
+  max-width: 360px;
+}
+
+.cw-diagram-figure figcaption {
+  font-size: 0.9em;
+  color: #555;
+  max-width: 620px;
+  margin: 0.5em auto 0;
+}

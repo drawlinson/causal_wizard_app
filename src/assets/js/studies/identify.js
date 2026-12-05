@@ -3,8 +3,8 @@ import { getCompatibleModels, ESTIMAND_TYPE } from "./causal-methods.js";
 
 /**
  * CD+PO identification: mirrors DoWhy's identify_effect() (graph-theory
- * part only - see ROADMAP.md). Returns either {valid:false, issue} using
- * the same issue-key vocabulary as the rest of Check, or
+ * part only - see ROADMAP.md). Returns either {valid:false, issue,
+ * extraIssues?} using the same issue-key vocabulary as the rest of Check, or
  * {valid:true, estimands: [{type, name, variables, models}]}.
  *
  * @param graph { nodes: string[], edges: [string,string][] }
@@ -20,7 +20,10 @@ export function identifyEffect(graph, treatment, outcome, observable, { outcomeT
     return { valid: false, issue: "has_cycles" };
   }
   if (!hasDirectedPath(treatment, outcome, edges)) {
-    return { valid: false, issue: "no_directed_path" };
+    // A path the other way round almost always means the arrows (or the
+    // treatment/outcome choice) are reversed - say so specifically.
+    const extraIssues = hasDirectedPath(outcome, treatment, edges) ? ["outcome_causes_treatment"] : [];
+    return { valid: false, issue: "no_directed_path", extraIssues };
   }
 
   const estimands = [];

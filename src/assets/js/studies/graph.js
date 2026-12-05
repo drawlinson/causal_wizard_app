@@ -8,6 +8,8 @@
 // Edge data: { id, source (node id), target (node id) } - a directed causal
 // arrow, source -> target.
 
+import { isUnobservedVar } from "./variables.js";
+
 const STYLE = [
   { selector: "node", css: { width: 50, height: 50, "background-color": "#f0f0f0", "border-width": "2px", "border-color": "#555", "background-fit": "cover", label: "data(name)" } },
   { selector: "edge", style: { width: 4, "line-color": "#555", "curve-style": "bezier", "target-arrow-color": "#555", "target-arrow-shape": "triangle" } },
@@ -16,10 +18,12 @@ const STYLE = [
   { selector: ".treatment-node", style: { "background-color": "#bfd9ff", "border-color": "#05419c", color: "#05419c" } },
   { selector: ".outcome-node", style: { "background-color": "#d0fcdc", "border-color": "#184925", color: "#184925" } },
   { selector: ".controlled-node", style: { "background-color": "#fab5a5", "border-color": "#f03a11", color: "#f03a11" } },
-  { selector: ".frontdoor-node", style: { "background-color": "#ffe6cc", "border-color": "#cc6600", color: "#cc6600" } },
   { selector: ".iv-node", style: { "background-color": "#f2ccff", "border-color": "#cc33ff", color: "#cc33ff" } },
   { selector: ".collider-node", style: { "border-color": "#980000", color: "#980000" } },
   { selector: ".mediator-node", style: { "background-color": "#cccccc", "border-color": "#980000", color: "#980000" } },
+  // After .mediator-node on purpose: a frontdoor variable is always also a
+  // mediator, and Cytoscape lets the later matching style win.
+  { selector: ".frontdoor-node", style: { "background-color": "#ffe6cc", "border-color": "#cc6600", color: "#cc6600" } },
   { selector: ".unobserved-node", style: { "background-color": "#fff", "border-style": "dashed" } },
 ];
 
@@ -186,7 +190,7 @@ export class StudyGraph {
     this.cy.nodes().forEach((node) => {
       const src = node.data("src");
       if (!src) return;
-      node.toggleClass("unobserved-node", src.startsWith("u"));
+      node.toggleClass("unobserved-node", isUnobservedVar(src));
       node.toggleClass("treatment-node", src === treatment);
       node.toggleClass("outcome-node", src === outcome);
       const isNumeric = (node.data("type") || "numerical") !== "categorical";

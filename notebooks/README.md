@@ -31,7 +31,7 @@ this repository. To run locally instead:
 git clone https://github.com/drawlinson/causal_wizard_app.git
 cd causal_wizard_app/notebooks
 python3 -m venv .venv && source .venv/bin/activate   # or: uv venv && source .venv/bin/activate
-pip install -r requirements.txt                       # or: uv pip install -r requirements.txt
+pip install --ignore-requires-python -r requirements.txt   # or: uv pip install -r requirements.txt
 jupyter notebook
 ```
 
