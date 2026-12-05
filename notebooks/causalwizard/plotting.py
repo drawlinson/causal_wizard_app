@@ -306,10 +306,17 @@ def plot_causal_diagram(graph: dict, roles: dict):
         node_colors.append(bg)
         edge_colors.append(border)
 
+    node_size = 1200
     pos = nx.spring_layout(g, seed=42)
     fig, ax = plt.subplots(figsize=(8, 6))
-    nx.draw_networkx_edges(g, pos, ax=ax, edge_color="#555555", arrows=True, arrowsize=15)
-    nx.draw_networkx_nodes(g, pos, ax=ax, node_color=node_colors, edgecolors=edge_colors, linewidths=2, node_size=1200)
+    # node_size must be passed here too: networkx uses it to stop each arrow at
+    # the target node's edge. Without it, it assumes the default size (300), so
+    # the arrowheads end up hidden underneath these larger nodes.
+    nx.draw_networkx_edges(
+        g, pos, ax=ax, edge_color="#555555", arrows=True, arrowstyle="-|>", arrowsize=20,
+        width=1.5, node_size=node_size,
+    )
+    nx.draw_networkx_nodes(g, pos, ax=ax, node_color=node_colors, edgecolors=edge_colors, linewidths=2, node_size=node_size)
     nx.draw_networkx_labels(g, pos, ax=ax, labels={n: g.nodes[n]["label"] for n in g.nodes}, font_size=9)
     ax.set_title("Causal diagram used for this study")
     ax.axis("off")
