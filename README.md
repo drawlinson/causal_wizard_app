@@ -74,7 +74,7 @@ module per concern, no logic living in the notebook cells themselves).
 ```sh
 cd notebooks
 uv venv && source .venv/bin/activate   # or: python3 -m venv .venv && source .venv/bin/activate
-uv pip install -r requirements.txt     # or: pip install -r requirements.txt
+uv pip install -r requirements.txt     # or: pip install --ignore-requires-python -r requirements.txt
 jupyter notebook
 ```
 
