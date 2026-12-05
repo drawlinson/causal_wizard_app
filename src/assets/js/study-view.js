@@ -35,6 +35,8 @@ const state = {
   graph: null,
   sampleIndices: null,
   lastCheck: null,
+  // checkSignature() at the time lastCheck ran - see updateGraphClasses().
+  lastCheckSignature: null,
 };
 
 function showError(message) {
@@ -279,8 +281,31 @@ function initGraph() {
   });
 }
 
+/** Everything a Check result depends on structurally: the diagram's
+ * variables and arrows, plus treatment, outcome and method. Node positions,
+ * display labels and variable types are deliberately left out, so moving
+ * or relabelling nodes keeps the last Check's highlighting. */
+function checkSignature() {
+  const q = state.study.question;
+  const { nodes, edges } = state.graph.toDagShape();
+  return JSON.stringify([
+    [...nodes].sort(),
+    edges.map(([a, b]) => `${a}->${b}`).sort(),
+    q.treatment,
+    q.outcome,
+    q.method,
+  ]);
+}
+
 function updateGraphClasses() {
   const q = state.study.question;
+  // Backdoor/frontdoor/IV highlighting shows what the last Check found, so
+  // it's dropped as soon as anything it depended on changes (and stays
+  // dropped, even if the change is undone, until Check runs again).
+  if (state.lastCheck && checkSignature() !== state.lastCheckSignature) {
+    state.lastCheck = null;
+    state.lastCheckSignature = null;
+  }
   const structural = deriveStructuralRoles();
   const checked = state.lastCheck?.valid ? deriveCheckRoles(state.lastCheck) : {};
   state.graph.updateClasses({ treatment: q.treatment, outcome: q.outcome, ...structural, ...checked });
@@ -685,6 +710,7 @@ document.getElementById("sv-check-button").addEventListener("click", async () =>
     noData: state.noData,
   });
   state.lastCheck = result;
+  state.lastCheckSignature = checkSignature();
   updateGraphClasses();
 
   status.textContent = "";
