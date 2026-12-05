@@ -85,8 +85,16 @@ extraBodyScripts:
 
     <h5 class="mb-2 mt-4" id="sv-diagram-heading">Causal diagram</h5>
 
+    <div id="sv-no-data-note" class="alert alert-info alert-dismissible" hidden>
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+      <b>Diagram only &mdash; no dataset.</b> Add your variables as nodes in the
+      causal diagram below, connect them with arrows, then pick a Treatment and
+      Outcome. Check will analyze the diagram and tell you what could be
+      estimated if you had data to match it.
+    </div>
+
     <div id="sv-diagram-section">
-      <p class="text-muted">
+      <p class="text-muted" id="sv-diagram-help">
         Click empty space to add a node. Click a node to edit it. Switch to
         "Draw edges" and drag from one node to another to connect them; click
         an edge to delete it. See
@@ -151,10 +159,12 @@ extraBodyScripts:
         <div class="mb-3">
           <label class="form-label" for="node-modal-src">Variable</label>
           <select class="form-select" id="node-modal-src"></select>
+          <div class="form-text" id="node-modal-src-help" hidden><b>Observed</b>: something you have, or could collect, data for. <b>Unobserved</b>: something that affects your system but that you couldn't measure.</div>
         </div>
         <div class="mb-3">
-          <label class="form-label" for="node-modal-name">Label</label>
+          <label class="form-label" for="node-modal-name" id="node-modal-name-label">Label</label>
           <input type="text" class="form-control" id="node-modal-name" />
+          <div class="invalid-feedback" id="node-modal-error"></div>
         </div>
         <div class="mb-3">
           <label class="form-label" for="node-modal-type">Type</label>

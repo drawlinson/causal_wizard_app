@@ -11,7 +11,7 @@ export const ISSUES = {
     message: "Choose both a treatment and an outcome variable.",
   },
   treatment_is_outcome: {
-    message: "Treatment and outcome can't be the same column.",
+    message: "Treatment and outcome can't be the same variable.",
   },
   treatment_or_outcome_not_in_graph: {
     message: "Both the treatment and outcome variable need a node in the causal diagram.",
@@ -23,6 +23,10 @@ export const ISSUES = {
   },
   no_directed_path: {
     message: "There's no directed path from treatment to outcome in your diagram - add the arrows that connect them (directly, or via other variables).",
+    articleSlug: "causal-diagram",
+  },
+  outcome_causes_treatment: {
+    message: "The current diagram specifies that the Outcome causes the Treatment, which is probably the opposite of your intention.",
     articleSlug: "causal-diagram",
   },
   no_valid_estimand: {

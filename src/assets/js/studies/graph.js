@@ -8,6 +8,8 @@
 // Edge data: { id, source (node id), target (node id) } - a directed causal
 // arrow, source -> target.
 
+import { isUnobservedVar } from "./variables.js";
+
 const STYLE = [
   { selector: "node", css: { width: 50, height: 50, "background-color": "#f0f0f0", "border-width": "2px", "border-color": "#555", "background-fit": "cover", label: "data(name)" } },
   { selector: "edge", style: { width: 4, "line-color": "#555", "curve-style": "bezier", "target-arrow-color": "#555", "target-arrow-shape": "triangle" } },
@@ -186,7 +188,7 @@ export class StudyGraph {
     this.cy.nodes().forEach((node) => {
       const src = node.data("src");
       if (!src) return;
-      node.toggleClass("unobserved-node", src.startsWith("u"));
+      node.toggleClass("unobserved-node", isUnobservedVar(src));
       node.toggleClass("treatment-node", src === treatment);
       node.toggleClass("outcome-node", src === outcome);
       const isNumeric = (node.data("type") || "numerical") !== "categorical";

@@ -10,6 +10,7 @@ import { runCheck } from "./studies/validate.js";
 import { issueHtml } from "./studies/issue-messages.js";
 import { buildConfig, downloadConfig } from "./studies/config-export.js";
 import { ESTIMATOR_ARTICLE_SLUGS } from "./studies/causal-methods.js";
+import { isUnobservedVar, isReservedVarId } from "./studies/variables.js";
 
 const SAMPLE_SIZE = 1000;
 const TREATMENT_COLOR = "#bfd9ff";
@@ -24,6 +25,9 @@ const IDENTIFICATION_NOTEBOOK_PATH = "notebooks/01-identification-and-estimation
 
 const state = {
   study: null,
+  // True for a diagram-only study (no dataset): variables come from the
+  // diagram's own nodes, and nothing that needs data values is shown.
+  noData: false,
   dataset: null,
   columns: null,
   columnNames: [],
@@ -52,8 +56,20 @@ async function persist() {
   await StudyStore.put(state.study);
 }
 
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
 function columnByName(name) {
-  return state.schema.columns.find((c) => c.name === name);
+  return state.schema?.columns.find((c) => c.name === name);
+}
+
+/** Variables available as Treatment/Outcome: the dataset's columns, or for
+ * a diagram-only study, the observed (non-"u<n>") variables in the diagram. */
+function variableNames() {
+  if (!state.noData) return state.columnNames;
+  if (!state.graph) return [];
+  return state.graph.toDagShape().nodes.filter((n) => !isUnobservedVar(n));
 }
 
 function numericColumnNames() {
@@ -80,11 +96,23 @@ async function main() {
   if (!study.question.variableTypes) study.question.variableTypes = {}; // older records
   state.study = study;
 
+  document.getElementById("sv-name").textContent = study.name;
+
+  if (!study.datasetId) {
+    state.noData = true;
+    study.question.method = "cd+po"; // the only method that works without data
+    applyNoDataLayout();
+    document.getElementById("sv-loading").hidden = true;
+    document.getElementById("sv-content").hidden = false;
+    initGraph();
+    render();
+    return;
+  }
+
   const dataset = await DatasetStore.get(study.datasetId);
   if (!dataset) return showError("This study's dataset has been deleted. Create a new study with a different dataset.");
   state.dataset = dataset;
 
-  document.getElementById("sv-name").textContent = study.name;
   document.getElementById("sv-dataset-link").href = `/data/view/?id=${dataset.id}`;
 
   showProgress("Reading dataset…");
@@ -126,6 +154,25 @@ async function main() {
   render();
 }
 
+/** Hides/adjusts everything that only makes sense with a dataset. */
+function applyNoDataLayout() {
+  document.getElementById("sv-dataset-link").hidden = true;
+  document.getElementById("sv-no-data-note").hidden = false;
+  document.getElementById("sv-advanced-options").hidden = true; // effect/test-split only affect estimation
+  document.getElementById("sv-treatment-collapse").hidden = true;
+  const methodSelect = document.getElementById("sv-method");
+  [...methodSelect.options].filter((o) => o.value !== "cd+po").forEach((o) => o.remove());
+  document.getElementById("sv-diagram-help").innerHTML = `
+    Click empty space to add a variable &mdash; just type its name. Click a
+    node to rename it, change its type, or delete it. Switch to "Draw edges"
+    and drag from one node to another to connect them; click an edge to
+    delete it. Add <b>unobserved</b> variables for anything that matters but
+    that you couldn't measure. See
+    <a href="/articles/causal-diagram/" target="_blank">How to draw a causal diagram</a>.`;
+  document.getElementById("node-modal-name-label").textContent = "Name";
+  document.getElementById("node-modal-src-help").hidden = false;
+}
+
 // ---------- variable type model ----------
 //
 // One resolution path, used everywhere a "numerical vs categorical" type
@@ -142,7 +189,7 @@ function datasetTypeToNodeType(datasetType) {
 }
 
 function allowedTypesFor(name) {
-  if (name.startsWith("u") || name.startsWith("x")) return ["numerical", "categorical"];
+  if (isReservedVarId(name)) return ["numerical", "categorical"];
   const col = columnByName(name);
   if (col && col.rawType !== "numeric") return ["categorical"]; // no numeric data to treat as numerical
   return ["numerical", "categorical"];
@@ -152,7 +199,7 @@ function effectiveVariableType(name) {
   const override = state.study.question.variableTypes[name];
   const allowed = allowedTypesFor(name);
   if (override && allowed.includes(override)) return override;
-  if (name.startsWith("u") || name.startsWith("x")) return "numerical";
+  if (isReservedVarId(name)) return "numerical";
   const col = columnByName(name);
   return col ? datasetTypeToNodeType(col.type) : "numerical";
 }
@@ -209,6 +256,7 @@ function initGraph() {
     onTapBackground: (pos) => openNodeModal({ action: "add", x: pos.x, y: pos.y }),
     onTapNode: (node) => openNodeModal({ action: "edit", node }),
     onTopologyChanged: () => {
+      if (state.noData) refreshVariableSelects();
       persist();
       updateGraphClasses();
     },
@@ -267,8 +315,9 @@ function deriveCheckRoles(checkResult) {
 let nodeModalState = null;
 
 function defaultVariableLabel(src) {
-  if (src.startsWith("u")) return `Unobserved ${src}`;
-  if (src.startsWith("x")) return `User defined ${src}`;
+  if (src === "") return ""; // diagram-only study: a named variable, typed in by the user
+  if (isUnobservedVar(src)) return `Unobserved ${src}`;
+  if (isReservedVarId(src)) return `User defined ${src}`;
   return src;
 }
 
@@ -276,9 +325,20 @@ function populateNodeSrcOptions(excludeNodeId) {
   const used = state.graph.usedVariables(excludeNodeId);
   const select = document.getElementById("node-modal-src");
   const options = [];
+  if (state.noData) {
+    // A diagram-only study's variables are just names, so this select is
+    // only Observed (value "": an ordinary variable, named by the Name
+    // field) or Unobserved. Editing an unobserved node keeps its own id.
+    options.push(`<option value="">Observed</option>`);
+    const editingSrc = excludeNodeId ? state.graph.cy.getElementById(excludeNodeId).data("src") : null;
+    const unobservedId = editingSrc && isUnobservedVar(editingSrc) ? editingSrc : state.graph.nextUnobservedId();
+    options.push(`<option value="${unobservedId}">Unobserved</option>`);
+    select.innerHTML = options.join("");
+    return;
+  }
   for (const name of state.columnNames) {
     if (used.has(name)) continue;
-    options.push(`<option value="${name}">${name}</option>`);
+    options.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
   }
   const unobservedId = state.graph.nextUnobservedId();
   options.push(`<option value="${unobservedId}">Unobserved ${unobservedId}</option>`);
@@ -295,8 +355,9 @@ function openNodeModal({ action, x, y, node }) {
   document.getElementById("node-modal-delete").hidden = action !== "edit";
 
   populateNodeSrcOptions(action === "edit" ? nodeId : null);
+  clearNodeModalError();
   const srcSelect = document.getElementById("node-modal-src");
-  if (action === "edit") srcSelect.value = node.data("src");
+  if (action === "edit") srcSelect.value = state.noData && !isUnobservedVar(node.data("src")) ? "" : node.data("src");
 
   const src = srcSelect.value;
   document.getElementById("node-modal-name").value = action === "edit" ? node.data("name") : defaultVariableLabel(src);
@@ -310,9 +371,58 @@ function openNodeModal({ action, x, y, node }) {
 
 document.getElementById("node-modal-src").addEventListener("change", (e) => {
   const src = e.target.value;
-  document.getElementById("node-modal-name").value = defaultVariableLabel(src);
-  document.getElementById("node-modal-type").innerHTML = typeSelectOptionsHtml(src, effectiveVariableType(src));
+  clearNodeModalError();
+  const nameInput = document.getElementById("node-modal-name");
+  const typeSelect = document.getElementById("node-modal-type");
+  if (state.noData) {
+    // Observed <-> Unobserved: keep whatever name and type the user already
+    // chose - only swap in the default label if the name is empty or is
+    // itself a default "Unobserved u<n>" label.
+    if (!nameInput.value.trim() || /^Unobserved u\d+$/.test(nameInput.value.trim())) {
+      nameInput.value = defaultVariableLabel(src);
+    }
+    typeSelect.innerHTML = typeSelectOptionsHtml(src, typeSelect.value);
+    return;
+  }
+  nameInput.value = defaultVariableLabel(src);
+  typeSelect.innerHTML = typeSelectOptionsHtml(src, effectiveVariableType(src));
 });
+
+function clearNodeModalError() {
+  document.getElementById("node-modal-name").classList.remove("is-invalid");
+  document.getElementById("node-modal-error").textContent = "";
+}
+
+function showNodeModalError(message) {
+  document.getElementById("node-modal-name").classList.add("is-invalid");
+  document.getElementById("node-modal-error").textContent = message;
+}
+
+/** Diagram-only study: an ordinary variable's name is its identity (src),
+ * so it has to be non-empty, unique in the diagram, and not look like one
+ * of the reserved unobserved/user-defined ids. Returns an error or null. */
+function validateVariableName(name, editingNodeId) {
+  if (!name) return "Enter a name for this variable.";
+  if (isReservedVarId(name)) return `"${name}" is reserved for unobserved variables - choose a different name.`;
+  if (state.graph.usedVariables(editingNodeId).has(name)) return `There's already a variable called "${name}" in the diagram.`;
+  return null;
+}
+
+/** Diagram-only study: a variable's name changed (or it became unobserved) -
+ * carry its treatment/outcome role and type override over to the new name,
+ * or drop the role if it can no longer hold it. Must run before the graph
+ * update, whose topology-change refresh would otherwise see the old name
+ * missing and clear the role. */
+function renameVariableReferences(oldSrc, newSrc) {
+  const q = state.study.question;
+  const canHoldRole = !isUnobservedVar(newSrc);
+  if (q.treatment === oldSrc) q.treatment = canHoldRole ? newSrc : null;
+  if (q.outcome === oldSrc) q.outcome = canHoldRole ? newSrc : null;
+  if (oldSrc in q.variableTypes) {
+    q.variableTypes[newSrc] = q.variableTypes[oldSrc];
+    delete q.variableTypes[oldSrc];
+  }
+}
 
 document.getElementById("node-modal-delete").addEventListener("click", () => {
   state.graph.deleteNode(nodeModalState.nodeId);
@@ -320,9 +430,19 @@ document.getElementById("node-modal-delete").addEventListener("click", () => {
 });
 
 document.getElementById("node-modal-save").addEventListener("click", () => {
-  const src = document.getElementById("node-modal-src").value;
-  const name = document.getElementById("node-modal-name").value.trim() || src;
+  let src = document.getElementById("node-modal-src").value;
+  let name = document.getElementById("node-modal-name").value.trim() || src;
   const type = document.getElementById("node-modal-type").value;
+
+  if (state.noData && src === "") {
+    const error = validateVariableName(name, nodeModalState.action === "edit" ? nodeModalState.nodeId : null);
+    if (error) return showNodeModalError(error);
+    src = name;
+  }
+  if (state.noData && nodeModalState.action === "edit") {
+    const oldSrc = state.graph.cy.getElementById(nodeModalState.nodeId).data("src");
+    if (oldSrc !== src) renameVariableReferences(oldSrc, src);
+  }
 
   if (nodeModalState.action === "edit") {
     state.graph.updateNode(nodeModalState.nodeId, { src, name, type });
@@ -337,7 +457,7 @@ document.getElementById("node-modal-save").addEventListener("click", () => {
 
 function populateSelect(select, names, selected, { placeholder = false } = {}) {
   const placeholderHtml = placeholder ? `<option value=""></option>` : "";
-  select.innerHTML = placeholderHtml + names.map((n) => `<option value="${n}">${n}</option>`).join("");
+  select.innerHTML = placeholderHtml + names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
   select.value = selected && names.includes(selected) ? selected : "";
 }
 
@@ -352,23 +472,39 @@ const METHOD_HELP = {
   "pd+fe": "For repeated observations of the same units over time. No diagram needed - declare the entity, time, and covariate columns below.",
 };
 
-function render() {
+/** Fills the Treatment/Outcome selects (and their type selects) from
+ * variableNames(). For a diagram-only study this re-runs whenever the
+ * diagram changes, since that's where the variables come from - a role
+ * whose variable left the diagram (deleted, or made unobserved) is cleared. */
+function refreshVariableSelects() {
   const q = state.study.question;
-  document.getElementById("sv-method").value = q.method;
-  document.getElementById("sv-method-help").textContent = METHOD_HELP[q.method];
-  populateSelect(document.getElementById("sv-treatment"), state.columnNames, q.treatment, { placeholder: true });
-  populateSelect(document.getElementById("sv-outcome"), state.columnNames, q.outcome, { placeholder: true });
+  const names = variableNames();
+  if (q.treatment && !names.includes(q.treatment)) {
+    q.treatment = null;
+    q.treatmentSpec = null;
+  }
+  if (q.outcome && !names.includes(q.outcome)) q.outcome = null;
+
+  populateSelect(document.getElementById("sv-treatment"), names, q.treatment, { placeholder: true });
+  populateSelect(document.getElementById("sv-outcome"), names, q.outcome, { placeholder: true });
 
   if (q.treatment) syncTypeSelect(document.getElementById("sv-treatment-type"), q.treatment);
   else document.getElementById("sv-treatment-type").innerHTML = "";
   if (q.outcome) syncTypeSelect(document.getElementById("sv-outcome-type"), q.outcome);
   else document.getElementById("sv-outcome-type").innerHTML = "";
   updateSelectColors();
+}
+
+function render() {
+  const q = state.study.question;
+  document.getElementById("sv-method").value = q.method;
+  document.getElementById("sv-method-help").textContent = METHOD_HELP[q.method];
+  refreshVariableSelects();
 
   populateSelect(document.getElementById("sv-panel-entity"), state.columnNames, q.panelData.entity, { placeholder: true });
   populateSelect(document.getElementById("sv-panel-time"), state.columnNames, q.panelData.time, { placeholder: true });
   const covSelect = document.getElementById("sv-panel-covariates");
-  covSelect.innerHTML = state.columnNames.map((n) => `<option value="${n}" ${q.panelData.covariates.includes(n) ? "selected" : ""}>${n}</option>`).join("");
+  covSelect.innerHTML = state.columnNames.map((n) => `<option value="${escapeHtml(n)}" ${q.panelData.covariates.includes(n) ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
 
   document.getElementById("sv-effect").value = q.effect;
   document.getElementById("sv-split-test-pc").value = q.splitTestPc;
@@ -396,7 +532,7 @@ function updateMethodVisibility() {
 function updateTreatmentGroupsVisibility() {
   const q = state.study.question;
   const toggleBtn = document.getElementById("sv-treatment-collapse-toggle");
-  toggleBtn.hidden = !q.treatment;
+  toggleBtn.hidden = !q.treatment || state.noData; // no data -> no groups to define
   if (toggleBtn.hidden) {
     bootstrap.Collapse.getOrCreateInstance(document.getElementById("sv-treatment-collapse"), { toggle: false }).hide();
   }
@@ -497,7 +633,7 @@ document.getElementById("sv-split-test-pc").addEventListener("change", (e) => {
 function renderTreatmentGroupWidget() {
   const q = state.study.question;
   const container = document.getElementById("sv-treatment-widget");
-  if (!q.treatment || document.getElementById("sv-treatment-collapse-toggle").hidden) {
+  if (state.noData || !q.treatment || document.getElementById("sv-treatment-collapse-toggle").hidden) {
     container.innerHTML = "";
     return;
   }
@@ -519,6 +655,9 @@ function renderTreatmentGroupWidget() {
     // not offered on the dataset page's balance tab (which always needs a
     // group split to compute anything), regardless of method.
     allowContinuous: q.method === "pd+fe",
+    // Median split by default, and auto-filling Treated's lower bound from
+    // Control's upper bound - see treatment-widget.js defaultNumericSplit().
+    smartNumericDefaults: true,
     onChange: (spec) => {
       q.treatmentSpec = spec;
       persist();
@@ -543,6 +682,7 @@ document.getElementById("sv-check-button").addEventListener("click", async () =>
     datasetColumns: state.columns,
     datasetSchema: state.schema,
     resolveType: effectiveVariableType,
+    noData: state.noData,
   });
   state.lastCheck = result;
   updateGraphClasses();
@@ -553,7 +693,9 @@ document.getElementById("sv-check-button").addEventListener("click", async () =>
 
 function showCheckModal(result) {
   const body = document.getElementById("check-modal-body");
-  if (!result.valid) {
+  if (state.noData) {
+    body.innerHTML = diagramOnlyCheckHtml(result);
+  } else if (!result.valid) {
     body.innerHTML = `
       <div class="alert alert-warning mb-0">
         <p class="mb-2"><b>Not ready yet:</b></p>
@@ -630,6 +772,206 @@ function showCheckModal(result) {
     });
   }
   new bootstrap.Modal(document.getElementById("check-modal")).show();
+}
+
+// ---------- Check results: diagram-only study ----------
+
+function variableLabel(src) {
+  return state.graph.findNodeBySrc(src)?.data("name") || src;
+}
+
+function varList(srcs) {
+  return srcs.map((s) => `<b>${escapeHtml(variableLabel(s))}</b>`).join(", ");
+}
+
+function articleLink(slug, text = "Learn more") {
+  return ` <a href="/articles/${slug}/" target="_blank">${text}</a>`;
+}
+
+/** Bullet-point feedback on the diagram's structure relative to the chosen
+ * treatment/outcome (see validate.js analyzeDiagram). */
+function diagramFeedbackItems(d, treatment, outcome, issues = []) {
+  const T = varList([treatment]);
+  const O = varList([outcome]);
+  const items = [];
+
+  items.push(
+    `${d.nodeCount} variable${d.nodeCount === 1 ? "" : "s"} (${d.observed.length} observed, ${d.unobserved.length} unobserved) and ${d.edgeCount} arrow${d.edgeCount === 1 ? "" : "s"}.`
+  );
+  if (!d.inGraph) return items;
+
+  if (d.hasCycle) {
+    items.push(`<span class="text-danger">The diagram contains a cycle.</span> Follow the arrows to find a loop and remove one of its arrows - a cause can't also be its own effect.${articleLink("dag")}`);
+  }
+  if (d.outcomeCausesTreatment && !issues.includes("outcome_causes_treatment")) { // else already in the issue list
+    items.push(`<span class="text-danger">${O} causes ${T} in your diagram.</span> The outcome should come after the treatment - check the arrow directions.`);
+  }
+  if (d.directEdge) items.push(`${T} has a direct effect on ${O}.`);
+  if (d.mediators.length) {
+    items.push(
+      `${T} also affects ${O} indirectly, through ${varList(d.mediators)} (mediators). The estimate is the <i>total</i> effect, including these paths, so mediators should not be adjusted for.${articleLink("mediation")}`
+    );
+  }
+  if (d.confounders.length) {
+    items.push(
+      `Common causes of ${T} and ${O} (confounders): ${varList(d.confounders)}. Your data must include these so they can be adjusted for - otherwise the estimate is biased.${articleLink("confounding")}`
+    );
+  }
+  if (d.unobservedConfounders.length) {
+    items.push(
+      `Unobserved common causes of ${T} and ${O}: ${varList(d.unobservedConfounders)}. These can't be adjusted for, so the effect can only be estimated if the diagram offers a way around them (a frontdoor path through observed mediators, or an instrumental variable). If you could measure one, make it an ordinary variable instead.${articleLink("identification")}`
+    );
+  }
+  if (!d.confounders.length && !d.unobservedConfounders.length) {
+    items.push(`No common causes of ${T} and ${O} are drawn. If you know of any, add them - leaving out a real confounder is the most common way an estimate goes wrong.`);
+  }
+  if (d.colliders.length) {
+    items.push(
+      `Colliders (variables caused by two or more others): ${varList(d.colliders)}. Don't adjust for these - conditioning on a collider can create a false association between its causes.${articleLink("collider")}`
+    );
+  }
+  if (d.precisionVariables.length) {
+    items.push(
+      `Causes of ${O} unrelated to ${T}: ${varList(d.precisionVariables)}. Not required, but including them as covariates can make the estimate more precise.`
+    );
+  }
+  if (d.postTreatmentNonMediators.length) {
+    items.push(
+      `Caused by ${T} but not affecting ${O}: ${varList(d.postTreatmentNonMediators)}. These play no part in the estimate and shouldn't be adjusted for.`
+    );
+  }
+  if (d.isolated.length) {
+    items.push(`Not connected to anything: ${varList(d.isolated)}. Connect them with arrows, or remove them.`);
+  }
+  if (d.disconnected.length) {
+    items.push(`Not connected to ${T} or ${O}: ${varList(d.disconnected)}. These can't affect the estimate either way.`);
+  }
+  return items;
+}
+
+function modelListHtml(models) {
+  return models
+    .map((m) => {
+      const slug = ESTIMATOR_ARTICLE_SLUGS[m.estimatorKey];
+      const warnings = m.warnings.length ? `<br><span class="text-muted small">${m.warnings.map(escapeHtml).join(" ")}</span>` : "";
+      return `<li>${escapeHtml(m.estimatorName)}${slug ? articleLink(slug, "what is this?") : ""}${warnings}</li>`;
+    })
+    .join("");
+}
+
+function estimandHtml(e) {
+  const explain = {
+    backdoor: e.variables.length
+      ? `Adjust for ${varList(e.variables)} to block every non-causal (backdoor) path between treatment and outcome.`
+      : "No adjustment needed - nothing in the diagram confounds treatment and outcome.",
+    frontdoor: `Estimate the effect in two stages, through the mediators ${varList(e.variables)} - works even when the treatment and outcome share unobserved causes.`,
+    iv: `Use ${varList(e.variables)} as an instrumental variable: something that affects the treatment, but affects the outcome only through it.`,
+  }[e.type];
+  const slug = { backdoor: "adjustment", frontdoor: "frontdoor-variable", iv: "iv" }[e.type];
+  return `
+    <li class="mb-2">
+      <b>${escapeHtml(e.name)}</b>: ${explain}${slug ? articleLink(slug) : ""}
+      <div class="small">Compatible models:</div>
+      <ul class="small">${modelListHtml(e.models)}</ul>
+    </li>`;
+}
+
+/** Columns a matching dataset would need - always treatment + outcome, plus
+ * whichever adjustment set the user would use; every other observed
+ * variable in the diagram is optional. */
+function requiredColumnsHtml(result, treatment, outcome) {
+  const options = result.estimands.map((e) => {
+    const cols = [treatment, outcome, ...e.variables];
+    return `<li>For <b>${escapeHtml(e.name)}</b>: ${varList(cols)}</li>`;
+  });
+  return `<ul class="small">${options.join("")}</ul>`;
+}
+
+function diagramOnlyCheckHtml(result) {
+  const q = state.study.question;
+  const d = result.diagram;
+  const parts = [];
+
+  if (result.valid) {
+    parts.push(`
+      <div class="alert alert-success">
+        Your causal diagram allows this effect to be estimated &mdash; once you have data that matches it.
+      </div>`);
+  } else {
+    let hint = "";
+    if (result.issues.includes("treatment_or_outcome_missing")) {
+      hint = variableNames().length < 2
+        ? `<p class="mb-0 mt-2">Start by adding at least two variables to the diagram (click empty space in it), then choose them as Treatment and Outcome at the top of the page.</p>`
+        : `<p class="mb-0 mt-2">Choose a Treatment and an Outcome at the top of the page from the variables in your diagram.</p>`;
+    }
+    parts.push(`
+      <div class="alert alert-warning">
+        <p class="mb-2"><b>Not ready yet:</b></p>
+        <ul class="mb-0">${result.issues.map((key) => `<li>${issueHtml(key)}</li>`).join("")}</ul>
+        ${hint}
+      </div>`);
+  }
+
+  if (d) {
+    parts.push(`
+      <h5>About your diagram</h5>
+      <ul>${diagramFeedbackItems(d, q.treatment, q.outcome, result.issues || []).map((i) => `<li>${i}</li>`).join("")}</ul>`);
+  }
+
+  if (result.valid) {
+    const T = varList([q.treatment]);
+    const O = varList([q.outcome]);
+    const treatmentNumerical = effectiveVariableType(q.treatment) === "numerical";
+    const outcomeNumerical = effectiveVariableType(q.outcome) === "numerical";
+
+    parts.push(`
+      <h5>What could be estimated</h5>
+      <p>Identification found ${result.estimands.length === 1 ? "one way" : `${result.estimands.length} ways`} to estimate the effect of ${T} on ${O}:</p>
+      <ul>${result.estimands.map(estimandHtml).join("")}</ul>
+      <p>
+        The result would be the <b>Average Treatment Effect</b> (ATE): the average change in ${O}
+        ${outcomeNumerical ? "" : "(the probability of one of its two values)"} caused by moving from the
+        Control to the Treated group. You can also choose the effect on just the treated (ATT) or just the
+        control units (ATC).${articleLink("causal-effect")}
+        ${
+          treatmentNumerical
+            ? `Since ${T} is numerical, you'd split its values into Control and Treated ranges (by default at the median).`
+            : `Since ${T} is categorical, you'd assign each of its values to Control or Treated.`
+        }${articleLink("control-and-treated", "more")}
+      </p>
+
+      <h5>What you'd need</h5>
+      <p class="mb-1">A dataset with one row per unit (person, customer, store&hellip;) and a column for each variable you'd use. At minimum:</p>
+      ${requiredColumnsHtml(result, q.treatment, q.outcome)}
+      <ul class="small">
+        ${outcomeNumerical ? "" : `<li>${O} is categorical, so it must have exactly two distinct values (e.g. yes/no).${articleLink("outcome")}</li>`}
+        <li>Categorical variables used for adjustment should have no more than about 10 distinct values.${articleLink("cardinality")}</li>
+        <li>Both the Control and Treated groups need a reasonable share of the rows (at least 5% each), across the range of the adjustment variables.${articleLink("positivity")}</li>
+      </ul>
+
+      <h5>What you'd learn</h5>
+      <p>
+        With matching data, you'd get an estimate of how much ${T} changes ${O}, with a confidence interval
+        and p-value telling you how certain that estimate is${articleLink("confidence-interval", "(more)")}, plus refutation
+        tests that check whether the estimate holds up under deliberate perturbation${articleLink("refutation", "(more)")}.
+        Remember that the estimate is only as valid as the diagram: it's correct if your diagram matches the real world.
+      </p>`);
+  } else if (d?.inGraph) {
+    parts.push(`
+      <p>
+        Fix the problems above and Check again. Without data, nothing else stands in the way &mdash; once the diagram
+        allows the effect to be identified, this will tell you what you'd need to estimate it.
+      </p>`);
+  }
+
+  parts.push(`
+    <hr class="my-3" />
+    <p class="text-muted mb-0">
+      This study has no data, so no effect can actually be estimated here. When you have data,
+      <a href="/data/">upload it</a> and create a new study from it, using this diagram as your guide.
+    </p>`);
+
+  return parts.join("");
 }
 
 function populateModelSelect(models) {

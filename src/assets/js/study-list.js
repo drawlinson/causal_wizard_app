@@ -7,26 +7,23 @@ function formatDate(ms) {
 
 let datasetsById = {};
 
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
 function rowHtml(record) {
-  const datasetName = datasetsById[record.datasetId]?.name || "(dataset deleted)";
+  const datasetName = !record.datasetId
+    ? `<span class="text-muted">No data (diagram only)</span>`
+    : datasetsById[record.datasetId]?.name || "(dataset deleted)";
   return `
     <tr data-id="${record.id}">
-      <td>
-        <span class="sl-name-display">
-          <a href="/studies/view/?id=${record.id}">${record.name}</a>
-          <button class="btn btn-sm btn-link rename-button" data-id="${record.id}" title="Rename">&#9998;</button>
-        </span>
-        <span class="sl-name-edit" hidden>
-          <input type="text" class="form-control form-control-sm d-inline-block w-auto" value="${record.name}" />
-          <button class="btn btn-sm btn-success rename-save">Save</button>
-          <button class="btn btn-sm btn-secondary rename-cancel">Cancel</button>
-        </span>
-      </td>
+      <td><a href="/studies/view/?id=${record.id}">${escapeHtml(record.name)}</a></td>
       <td>${datasetName}</td>
       <td>${formatDate(record.modifiedAt)}</td>
       <td>
         <a class="btn btn-sm btn-outline-primary" href="/studies/view/?id=${record.id}">Open</a>
-        <button class="btn btn-sm btn-outline-danger delete-button" data-id="${record.id}" data-name="${record.name}">Delete</button>
+        <button class="btn btn-sm btn-outline-secondary rename-button" data-id="${record.id}" data-name="${escapeHtml(record.name)}">Rename</button>
+        <button class="btn btn-sm btn-outline-danger delete-button" data-id="${record.id}" data-name="${escapeHtml(record.name)}">Delete</button>
       </td>
     </tr>`;
 }
@@ -34,15 +31,19 @@ function rowHtml(record) {
 async function renderList() {
   const records = await StudyStore.list();
   const table = document.getElementById("study-table");
-  const empty = document.getElementById("study-list-empty");
   const tbody = document.getElementById("study-table-body");
 
-  if (records.length === 0) {
+  // No studies yet: lead with the two ways to start. The create form is
+  // still offered alongside if there are datasets to pick from (or the user
+  // arrived from a dataset's "Create study" button).
+  const noStudies = records.length === 0;
+  document.getElementById("studies-two-options").hidden = !noStudies;
+  document.getElementById("studies-create-card").hidden = noStudies && Object.keys(datasetsById).length === 0;
+
+  if (noStudies) {
     table.hidden = true;
-    empty.hidden = false;
     return;
   }
-  empty.hidden = true;
   table.hidden = false;
   tbody.innerHTML = records.map(rowHtml).join("");
 
@@ -50,33 +51,48 @@ async function renderList() {
     btn.addEventListener("click", () => openDeleteModal(btn.dataset.id, btn.dataset.name));
   });
 
-  tbody.querySelectorAll("tr").forEach((row) => {
-    const id = row.dataset.id;
-    const displayEl = row.querySelector(".sl-name-display");
-    const editEl = row.querySelector(".sl-name-edit");
-    const input = editEl.querySelector("input");
-
-    row.querySelector(".rename-button").addEventListener("click", () => {
-      displayEl.hidden = true;
-      editEl.hidden = false;
-      input.focus();
-      input.select();
-    });
-    row.querySelector(".rename-cancel").addEventListener("click", () => {
-      editEl.hidden = true;
-      displayEl.hidden = false;
-    });
-    row.querySelector(".rename-save").addEventListener("click", async () => {
-      const newName = input.value.trim();
-      if (!newName) return;
-      const record = await StudyStore.get(id);
-      record.name = newName;
-      record.modifiedAt = Date.now();
-      await StudyStore.put(record);
-      renderList();
-    });
+  tbody.querySelectorAll(".rename-button").forEach((btn) => {
+    btn.addEventListener("click", () => openRenameModal(btn.dataset.id, btn.dataset.name));
   });
 }
+
+// ---------- rename modal ----------
+
+let pendingRenameId = null;
+const renameModalEl = document.getElementById("rename-modal");
+const renameInput = document.getElementById("rename-modal-name");
+
+function openRenameModal(id, name) {
+  pendingRenameId = id;
+  renameInput.value = name;
+  renameInput.classList.remove("is-invalid");
+  bootstrap.Modal.getOrCreateInstance(renameModalEl).show();
+}
+
+// Focus once the fade-in finishes - focusing earlier is ignored by Bootstrap.
+renameModalEl.addEventListener("shown.bs.modal", () => {
+  renameInput.focus();
+  renameInput.select();
+});
+
+// A <form>, so Enter in the name field saves too.
+document.getElementById("rename-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const newName = renameInput.value.trim();
+  if (!newName) {
+    renameInput.classList.add("is-invalid");
+    return;
+  }
+  const record = await StudyStore.get(pendingRenameId);
+  if (record && record.name !== newName) {
+    record.name = newName;
+    record.modifiedAt = Date.now();
+    await StudyStore.put(record);
+  }
+  pendingRenameId = null;
+  bootstrap.Modal.getInstance(renameModalEl).hide();
+  renderList();
+});
 
 let pendingDeleteId = null;
 
@@ -94,17 +110,12 @@ document.getElementById("delete-modal-confirm").addEventListener("click", async 
   renderList();
 });
 
-document.getElementById("create-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const nameInput = document.getElementById("study-name");
-  const datasetSelect = document.getElementById("study-dataset");
-  const datasetId = datasetSelect.value;
-  if (!datasetId) return;
-
+/** datasetId null = a diagram-only study (see study-view.js state.noData). */
+async function createStudy({ name, datasetId }) {
   const now = Date.now();
   const record = {
     id: StudyStore.newId(),
-    name: nameInput.value.trim() || "Untitled study",
+    name,
     datasetId,
     graph: { nodes: [], edges: [], variableTypes: {} },
     question: {
@@ -127,30 +138,39 @@ document.getElementById("create-form").addEventListener("submit", async (event) 
   };
   await StudyStore.put(record);
   window.location.href = `/studies/view/?id=${record.id}`;
+}
+
+document.getElementById("create-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const datasetId = document.getElementById("study-dataset").value || null;
+  const name = document.getElementById("study-name").value.trim() || (datasetId ? "Untitled study" : "Untitled causal diagram");
+  await createStudy({ name, datasetId });
 });
+
+document.getElementById("studies-create-diagram").addEventListener("click", () =>
+  createStudy({ name: "Untitled causal diagram", datasetId: null })
+);
 
 async function init() {
   const datasets = await DatasetStore.list();
   datasetsById = Object.fromEntries(datasets.map((d) => [d.id, d]));
 
-  if (datasets.length === 0) {
-    document.getElementById("studies-no-dataset").hidden = false;
-  } else {
-    document.getElementById("studies-create-card").hidden = false;
-    const select = document.getElementById("study-dataset");
-    select.innerHTML = datasets.map((d) => `<option value="${d.id}">${d.name}</option>`).join("");
+  // "No data" is always offered, and is the default - see study-view.js
+  // for what a diagram-only study can do.
+  const select = document.getElementById("study-dataset");
+  select.innerHTML =
+    `<option value="">No data - draw causal diagram</option>` +
+    datasets.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join("");
 
-    // Coming from a dataset's own page (its "Create study" button) -
-    // preselect that dataset instead of defaulting to the most recent one,
-    // and jump straight to naming the study since the dataset's already chosen.
-    const requestedDatasetId = new URLSearchParams(window.location.search).get("datasetId");
-    if (requestedDatasetId && datasetsById[requestedDatasetId]) {
-      select.value = requestedDatasetId;
-      document.getElementById("study-name").focus();
-    }
-  }
+  // Coming from a dataset's own page (its "Create study" button) -
+  // preselect that dataset, and jump straight to naming the study since
+  // the dataset's already chosen.
+  const requestedDatasetId = new URLSearchParams(window.location.search).get("datasetId");
+  const fromDataset = requestedDatasetId && datasetsById[requestedDatasetId];
+  if (fromDataset) select.value = requestedDatasetId;
 
-  renderList();
+  await renderList();
+  if (fromDataset) document.getElementById("study-name").focus();
 }
 
 init();
